@@ -1,0 +1,14 @@
+name: astrbot_plugin_gptimg
+display_name: GPT 生图
+short_desc: 用 GPT Image (gpt-image-2) 生成图片，支持 /画 命令与 AI 主动生图。
+desc: 通过 OpenAI 兼容网关（Sub2API 等）调用 gpt-image-2 系列模型生成图片。手动 /画 描述 或让 AI 在对话中主动调用 draw_image 工具生图。支持自定义尺寸、质量与超时。
+version: 1.0.0
+author: 博馍馍
+astrbot_version: ">=4.0"
+support_platforms:
+  - aiocqhttp
+  - telegram
+  - lark
+  - dingtalk
+  - discord
+  - wecom
