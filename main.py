@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import re
 import time
 from pathlib import Path
 
@@ -28,8 +27,6 @@ from astrbot.api.star import Context, Star, StarTools
 # ═══════════════════════════════════════
 #  常量
 # ═══════════════════════════════════════
-
-SIZE_RE = re.compile(r"^\d{3,4}x\d{3,4}$")
 
 # 最多同时 2 个生成任务，其余排队（gpt-image-2 单张约 1 分钟，避免打爆配额）
 _SEMAPHORE = asyncio.Semaphore(2)
@@ -76,20 +73,14 @@ class Main(Star):
 
     @property
     def _timeout(self) -> float:
-        return max(60.0, float(self._cfg("timeout", 180)))
+        return 180.0
 
     # ═══════════════════════════════════════
     #  生图核心
     # ═══════════════════════════════════════
 
-    def _validate_size(self, size: str) -> str:
-        size = (size or "").strip().lower()
-        if not SIZE_RE.match(size):
-            raise ValueError(f"尺寸格式应为 WxH，如 1024x1024、1536x1024（收到: {size!r}）")
-        return size
-
-    async def _generate(self, prompt: str, size: str, quality: str) -> tuple[Path, float]:
-        """调用网关生成图片，返回 (文件路径, 耗时秒)。"""
+    async def _generate(self, prompt: str) -> tuple[Path, float]:
+        """调用网关生成图片，返回 (文件路径, 耗时秒)。尺寸/质量均由提示词自然表达，不传额外参数。"""
         if not self._api_key:
             raise RuntimeError("未配置 API Key，请在插件配置页填写 api_key")
 
@@ -98,11 +89,7 @@ class Main(Star):
             "model": self._model,
             "prompt": prompt,
             "n": 1,
-            "size": size,
         }
-        quality = (quality or "").strip().lower()
-        if quality in ("low", "medium", "high"):
-            payload["quality"] = quality
 
         headers = {
             "Authorization": f"Bearer {self._api_key}",
@@ -150,28 +137,16 @@ class Main(Star):
 
     @filter.command("画", alias={"img", "生图", "draw", "gptimg"})
     async def draw_command(self, event: AstrMessageEvent, *, text: str = ""):
-        """手动生图: /画 <描述> [--尺寸 1024x1024]"""
+        """手动生图: /画 <描述>（尺寸/风格写在描述里）"""
         text = (text or "").strip()
         if not text:
-            yield event.plain_result("用法: /画 <描述> [--尺寸 1024x1024]\n例: /画 一只在月亮下抽烟的狐狸，赛博朋克风格")
-            return
-
-        size = str(self._cfg("size", "1024x1024"))
-        quality = str(self._cfg("quality", "medium"))
-        m = re.search(r"--(?:尺寸|size)\s+(\d{3,4}x\d{3,4})", text)
-        if m:
-            size = m.group(1)
-            text = text.replace(m.group(0), "").strip()
-        try:
-            size = self._validate_size(size)
-        except ValueError as e:
-            yield event.plain_result(f"❌ {e}")
+            yield event.plain_result("用法: /画 <描述>\n例: /画 一只在月亮下抽烟的狐狸，赛博朋克风格，竖构图")
             return
 
         yield event.plain_result(f"🎨 正在生成：{text}\n（模型 {self._model}，约 1 分钟，请稍候…）")
         try:
             async with _SEMAPHORE:
-                path, cost = await self._generate(text, size, quality)
+                path, cost = await self._generate(text)
         except RuntimeError as e:
             logger.error(f"[GPTIMG] 生成失败: {e}")
             yield event.plain_result(f"❌ 生成失败：{e}")
@@ -189,19 +164,12 @@ class Main(Star):
     # ═══════════════════════════════════════
 
     @filter.llm_tool(name="draw_image")
-    async def draw_image(self, event: AstrMessageEvent, prompt: str, size: str = "1024x1024"):
+    async def draw_image(self, event: AstrMessageEvent, prompt: str):
         """根据用户需求生成一张图片。**先发完文字回复，再调用本工具。生成图片后直接发图，不要解释过程。**
 
         Args:
-            prompt(string): 详细的中文画面描述，包含主体、场景、风格、光线、氛围。
-            size(string): 可选，尺寸 WxH。默认 1024x1024。竖图用 1024x1536，横图用 1536x1024。
+            prompt(string): 详细的中文画面描述。包含主体、场景、风格、光线、氛围，如需竖图/横图/长图请直接写进描述（如"竖构图""9:16"）。
         """
-        try:
-            size = self._validate_size(size)
-        except ValueError as e:
-            yield f"[draw_image] 尺寸错误: {e}，使用默认 1024x1024。"
-            size = "1024x1024"
-
         prompt = str(prompt or "").strip()
         if not prompt:
             yield "[draw_image] prompt 不能为空，请描述要画的内容。"
@@ -210,7 +178,7 @@ class Main(Star):
         logger.info(f"[GPTIMG] AI 生图: {prompt[:80]}")
         try:
             async with _SEMAPHORE:
-                path, cost = await self._generate(prompt, size, str(self._cfg("quality", "medium")))
+                path, cost = await self._generate(prompt)
         except RuntimeError as e:
             logger.error(f"[GPTIMG] AI 生图失败: {e}")
             yield f"[draw_image] 生成失败: {e}"
